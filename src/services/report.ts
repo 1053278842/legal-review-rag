@@ -74,7 +74,7 @@ function conclusionFor(
     return {
       level: 'none',
       text:
-        '基于当前内置示例规则与知识库，本次未发现需提示的风险条款。本结论仅作为演示参考，不构成正式法律意见；实际签署前仍应由具备资质的法律专业人士独立审查。',
+        '基于当前内置审核规则与知识库，本次未发现需提示的风险条款。本结论仅供合同审查参考，不构成正式法律意见；实际签署前仍应由具备资质的法律专业人士独立审查。',
     }
   }
 
@@ -574,7 +574,7 @@ export async function buildReportDocx(payload: ReportPayload): Promise<Blob> {
       alignment: AlignmentType.JUSTIFIED,
       children: [
         run(
-          '本审核意见书由“中银法审”纯前端演示系统，依据内置示例规则、示例专家意见及法律法规条文自动生成，仅供产品演示、合同审查教学与内部讨论参考，不构成正式法律意见，亦不替代执业律师或企业法务的专业判断。实际签署前，请结合交易背景、证据材料及最新有效的法律法规独立审查。',
+          '本审核意见书由中银法审审核系统，依据内置示例规则、示例专家意见及法律法规条文自动生成，仅供合同审查参考，不构成正式法律意见，亦不替代执业律师或企业法务的专业判断。实际签署前，请结合交易背景、证据材料及最新有效的法律法规独立审查。',
           { size: 20, color: MUTED },
         ),
       ],
@@ -588,7 +588,7 @@ export async function buildReportDocx(payload: ReportPayload): Promise<Blob> {
     lastModifiedBy: '中银法审',
     title: `法律文书审核意见书 · ${payload.documentName}`,
     subject: `${payload.documentType}审核意见`,
-    description: '由中银法审纯前端演示系统生成。',
+    description: '由中银法审审核系统生成。',
     styles: {
       default: {
         document: {

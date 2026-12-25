@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -201,169 +201,56 @@ async function handleDelete(template: DocumentTemplate): Promise<void> {
 
 <template>
   <div class="page-shell">
-    <PageHeader
-      eyebrow="KNOWLEDGE ASSETS / 03"
-      title="文书模板库"
-      description="管理用作比对基准的标准合同与法律文书模板。录入模板时填写的新文书类型会自动写入类型索引，成为专家意见库必须引用的分类依据。"
-    >
+    <PageHeader eyebrow="KNOWLEDGE ASSETS / 03" title="文书模板库" description="管理用作比对基准的标准合同与法律文书模板。录入模板时填写的新文书类型会自动写入类型索引，成为专家意见库必须引用的分类依据。">
       <template #actions>
-        <el-button type="primary" :icon="Plus" data-testid="add-template" @click="openCreate">
-          录入文书模板
-        </el-button>
+        <el-button type="primary" :icon="Plus" data-testid="add-template" @click="openCreate">录入文书模板</el-button>
       </template>
     </PageHeader>
-
-    <div class="stats-grid stats-grid--three">
-      <article class="stat-card stat-card--brand">
-        <span class="stat-card__icon"><Files /></span>
-        <div class="stat-card__body">
-          <span class="stat-card__label">标准文书模板</span>
-          <div class="stat-card__value">
-            {{ knowledge.templates.length }}<small>份</small>
-          </div>
-          <p class="stat-card__hint">覆盖采购、技术服务、租赁、劳动与保密场景</p>
-        </div>
-      </article>
-      <article class="stat-card">
-        <span class="stat-card__icon"><Collection /></span>
-        <div class="stat-card__body">
-          <span class="stat-card__label">已索引文书类型</span>
-          <div class="stat-card__value">
-            {{ knowledge.types.length }}<small>类</small>
-          </div>
-          <p class="stat-card__hint">由模板录入自动建立和维护，供专家意见库引用</p>
-        </div>
-      </article>
-      <article class="stat-card">
-        <span class="stat-card__icon"><Reading /></span>
-        <div class="stat-card__body">
-          <span class="stat-card__label">已关联专家意见</span>
-          <div class="stat-card__value">
-            {{ knowledge.opinions.length }}<small>条</small>
-          </div>
-          <p class="stat-card__hint">同文书类型下可被 AI 审核规则召回</p>
-        </div>
-      </article>
-    </div>
-
-    <section class="type-index-card">
-      <div class="type-index-head">
-        <div>
-          <div class="type-index-eyebrow">
-            <span />
-            DOCUMENT TYPE INDEX
-          </div>
-          <h2>文书类型索引</h2>
-          <p>录入模板时新建的类型将立即出现在这里；专家意见库的录入选项只读取这一索引。</p>
-        </div>
-        <span class="index-auto">
-          <CircleCheck />
-          自动维护 · {{ knowledge.types.length }} 个类型
-        </span>
-      </div>
-
-      <div class="type-chip-list">
-        <button
-          type="button"
-          class="type-chip type-chip--all"
-          :class="{ 'is-active': activeType === 'all' }"
-          @click="activeType = 'all'"
-        >
-          <span class="type-chip__icon"><Files /></span>
-          <span class="type-chip__copy">
-            <strong>全部模板</strong>
-            <small>{{ knowledge.templates.length }} 份模板</small>
-          </span>
-        </button>
-        <button
-          v-for="type in typeIndex"
-          :key="type.id"
-          type="button"
-          class="type-chip"
-          :class="{ 'is-active': activeType === type.name }"
-          :title="type.description"
-          @click="activeType = type.name"
-        >
-          <span class="type-chip__icon"><Collection /></span>
-          <span class="type-chip__copy">
-            <strong>{{ type.name }}</strong>
-            <small>{{ type.templates }} 模板 · {{ type.opinions }} 意见</small>
-          </span>
-        </button>
-      </div>
-    </section>
+    <p class="summary-line">{{ knowledge.templates.length }} 份模板 · {{ knowledge.types.length }} 个类型 · {{ knowledge.opinions.length }} 条关联专家意见</p>
 
     <section class="content-card template-list-card">
       <div class="list-toolbar">
-        <el-input
-          v-model="keyword"
-          class="list-toolbar__search"
-          :prefix-icon="Search"
-          clearable
-          placeholder="搜索模板名称、编号或适用场景"
-        />
+        <el-input v-model="keyword" class="list-toolbar__search" :prefix-icon="Search" clearable placeholder="搜索模板名称、编号或适用场景" />
         <div class="list-toolbar__spacer" />
-        <span class="list-toolbar__count">
-          当前展示 <strong>{{ filteredTemplates.length }}</strong> 份模板
-          <template v-if="hasFilters"> / 共 {{ knowledge.templates.length }} 份</template>
-        </span>
-        <el-button v-if="hasFilters" text type="primary" size="small" @click="clearFilters">
-          重置筛选
-        </el-button>
+        <span class="list-toolbar__count">共 <strong>{{ filteredTemplates.length }}</strong> 份模板</span>
+        <el-button v-if="hasFilters" text type="primary" size="small" @click="clearFilters">重置筛选</el-button>
       </div>
-
-      <div v-if="filteredTemplates.length" class="template-grid">
-        <article
-          v-for="template in filteredTemplates"
-          :key="template.id"
-          class="template-card"
-          tabindex="0"
-          @click="openDetail(template)"
-          @keydown.enter="openDetail(template)"
-        >
-          <div class="template-card__top">
-            <span class="template-code">{{ template.code }}</span>
-            <span class="template-version">{{ template.version }}</span>
-            <span class="template-type">{{ template.docType }}</span>
-          </div>
-
-          <div class="template-card__main">
-            <span class="template-card__icon"><Files /></span>
-            <div class="template-card__copy">
-              <h3>{{ template.name }}</h3>
-              <p>{{ template.description }}</p>
-            </div>
-          </div>
-
-          <div class="template-card__tags">
-            <span v-for="tag in template.tags.slice(0, 4)" :key="tag" class="zy-chip"># {{ tag }}</span>
-            <span v-if="!template.tags.length" class="template-no-tag">暂无标签</span>
-          </div>
-
-          <div class="template-card__meta">
-            <span><Document /> {{ templateParagraphCount(template) }} 个段落</span>
-            <i />
-            <span>更新于 {{ formatDate(template.updatedAt) }}</span>
-          </div>
-
-          <div class="template-card__footer">
-            <span class="template-owner"><i />{{ template.owner }}</span>
-            <div class="template-actions">
-              <el-button text size="small" :icon="View" @click.stop="openDetail(template)">预览</el-button>
-              <el-button text size="small" :icon="EditPen" @click.stop="editTemplate(template)">编辑</el-button>
-              <el-button text size="small" type="danger" :icon="Delete" @click.stop="handleDelete(template)">
-                删除
-              </el-button>
-            </div>
-          </div>
-        </article>
-      </div>
-
-      <div v-else class="empty-wrap">
-        <el-empty :description="hasFilters ? '没有符合当前条件的文书模板' : '文书模板库暂无内容'">
-          <el-button v-if="hasFilters" @click="clearFilters">清空筛选条件</el-button>
-          <el-button v-else type="primary" :icon="Plus" @click="openCreate">录入第一份文书模板</el-button>
-        </el-empty>
+      <div class="table-wrap">
+        <el-table v-if="filteredTemplates.length" :data="filteredTemplates" row-key="id" style="width:100%">
+          <el-table-column label="模板名称 / 编号 / 版本" min-width="250">
+            <template #default="{ row }">
+              <div class="cell-title">{{ row.name }}</div>
+              <div class="cell-sub tabular">{{ row.code }} · {{ row.version }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="文书类型" min-width="126">
+            <template #default="{ row }"><el-tag size="small" type="info" effect="plain">{{ row.docType }}</el-tag></template>
+          </el-table-column>
+          <el-table-column label="适用场景说明" min-width="300">
+            <template #default="{ row }"><div class="cell-article">{{ row.description }}</div></template>
+          </el-table-column>
+          <el-table-column label="段落数 / 维护部门 / 更新" min-width="180">
+            <template #default="{ row }">
+              <div class="cell-sub">{{ templateParagraphCount(row) }} 段 · {{ row.owner }}</div>
+              <div class="cell-sub">更新 {{ formatDate(row.updatedAt) }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="160" fixed="right">
+            <template #default="{ row }">
+              <div class="row-actions">
+                <el-button link @click.stop="openDetail(row)">预览</el-button>
+                <el-button link @click.stop="editTemplate(row)">编辑</el-button>
+                <el-button link type="danger" @click.stop="handleDelete(row)">删除</el-button>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-else class="empty-wrap">
+          <el-empty :description="hasFilters ? '没有符合当前条件的文书模板' : '文书模板库暂无内容'">
+            <el-button v-if="hasFilters" @click="clearFilters">清空筛选条件</el-button>
+            <el-button v-else type="primary" :icon="Plus" @click="openCreate">录入第一份文书模板</el-button>
+          </el-empty>
+        </div>
       </div>
     </section>
 
@@ -579,7 +466,7 @@ async function handleDelete(template: DocumentTemplate): Promise<void> {
 
 .type-chip:hover {
   border-color: #ddb8b9;
-  background: #fff;
+  background: var(--surface);
   box-shadow: 0 5px 14px rgba(86, 35, 29, 0.07);
   transform: translateY(-1px);
 }

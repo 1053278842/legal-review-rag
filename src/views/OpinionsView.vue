@@ -207,6 +207,7 @@ async function handleDelete(opinion: ExpertOpinion): Promise<void> {
         </el-button>
       </template>
     </PageHeader>
+    <p class="summary-line">{{ knowledge.opinions.length }} 条 · 高风险经验 {{ highRiskCount }} · 覆盖 {{ new Set(knowledge.opinions.map(item => item.docType)).size }}/{{ knowledge.types.length }} 类 · 最近更新 {{ latestUpdate }}</p>
 
     <div class="stats-grid">
       <article class="stat-card stat-card--brand">
@@ -383,7 +384,7 @@ async function handleDelete(opinion: ExpertOpinion): Promise<void> {
         </section>
 
         <div class="detail-disclaimer">
-          专家意见为演示用审查经验沉淀，代表一种风险识别与谈判思路，不构成对具体交易的法律结论；请结合交易背景独立判断。
+          专家意见为审查经验沉淀，代表一种风险识别与谈判思路，不构成对具体交易的法律结论；请结合交易背景独立判断。
         </div>
 
         <div class="drawer-actions">
@@ -438,7 +439,7 @@ async function handleDelete(opinion: ExpertOpinion): Promise<void> {
             <el-input v-model="form.basis" placeholder="例如：《民法典》第585条；合同审查实务经验" />
           </el-form-item>
           <el-form-item label="来源说明" prop="source">
-            <el-input v-model="form.source" placeholder="例如：法务部 · 合同审查专家经验库（演示）" />
+            <el-input v-model="form.source" placeholder="例如：法务部 · 合同审查专家经验库" />
           </el-form-item>
           <el-form-item label="标签（可选）" prop="tagsText">
             <el-input v-model="form.tagsText" placeholder="用顿号或逗号分隔，例如：违约金、上限" />

@@ -37,7 +37,7 @@ const progress = computed(() =>
         </div>
         <div class="kernel-pill">
           <span class="kernel-pill__dot" />
-          本地 RAG 演示内核运行中
+          本地 RAG 审核内核运行中
         </div>
       </div>
 

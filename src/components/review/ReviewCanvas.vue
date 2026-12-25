@@ -1,5 +1,5 @@
-<script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+﻿<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import {
@@ -97,6 +97,12 @@ const filteredFindings = computed(() =>
     ? session.findings
     : session.findings.filter((finding) => finding.riskLevel === riskFilter.value),
 )
+const currentFinding = computed(
+  () =>
+    filteredFindings.value.find((finding) => finding.id === activeFindingId.value) ??
+    filteredFindings.value[0] ??
+    null,
+)
 
 const decidedCount = computed(
   () => session.findings.filter((finding) => finding.decision !== 'pending').length,
@@ -120,19 +126,20 @@ function blockClasses(view: (typeof blockViews.value)[number]): string[] {
   ].filter(Boolean)
 }
 
-async function activateFinding(finding: ReviewFinding, scrollCard = false): Promise<void> {
+function scrollDocTo(blockId: string, behavior: ScrollBehavior = 'smooth'): void {
+  const scroller = docScroller.value
+  const target = document.getElementById(`paragraph-${blockId}`)
+  if (!scroller || !target) return
+  const scrollerRect = scroller.getBoundingClientRect()
+  const targetRect = target.getBoundingClientRect()
+  const top = scroller.scrollTop + targetRect.top - scrollerRect.top - Math.max(24, (scroller.clientHeight - targetRect.height) / 2)
+  scroller.scrollTo({ top: Math.max(0, top), behavior })
+}
+
+async function activateFinding(finding: ReviewFinding, _scrollCard = false): Promise<void> {
   activeFindingId.value = finding.id
   await nextTick()
-  document.getElementById(`paragraph-${finding.blockId}`)?.scrollIntoView({
-    behavior: 'smooth',
-    block: 'center',
-  })
-  if (scrollCard) {
-    document.getElementById(`finding-${finding.id}`)?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'nearest',
-    })
-  }
+  scrollDocTo(finding.blockId)
 }
 
 function handleBlockClick(blockId: string): void {
@@ -156,6 +163,23 @@ function handleAcceptAll(): void {
 
 function handleNoteUpdate(finding: ReviewFinding, value: string): void {
   updateFindingNote(finding.id, value)
+}
+
+function moveFinding(direction: -1 | 1): void {
+  const list = filteredFindings.value
+  const index = list.findIndex((finding) => finding.id === currentFinding.value?.id)
+  const next = list[index + direction]
+  if (!next) return
+  void activateFinding(next)
+}
+
+function handleGlobalKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  if (evidenceOpen.value || manualOpen.value) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input, textarea, select, [contenteditable="true"], .el-dialog, .el-drawer')) return
+  event.preventDefault()
+  moveFinding(event.key === 'ArrowLeft' ? -1 : 1)
 }
 
 async function handleGenerateSummary(): Promise<void> {
@@ -280,444 +304,143 @@ async function handleRemoveManual(finding: ReviewFinding): Promise<void> {
 }
 
 onMounted(async () => {
-  if (!session.findings.length) return
-  const first = session.findings.find((item) => item.decision === 'pending') ?? session.findings[0]
-  activeFindingId.value = first.id
-  await nextTick()
-  document.getElementById(`paragraph-${first.blockId}`)?.scrollIntoView({
-    behavior: 'auto',
-    block: 'center',
-  })
+  window.addEventListener('keydown', handleGlobalKeydown)
+  if (session.findings.length) {
+    const first = session.findings.find((item) => item.decision === 'pending') ?? session.findings[0]
+    activeFindingId.value = first.id
+    await nextTick()
+    scrollDocTo(first.blockId, 'auto')
+  }
+})
+
+onBeforeUnmount(() => window.removeEventListener('keydown', handleGlobalKeydown))
+
+watch(riskFilter, () => {
+  const list = filteredFindings.value
+  if (!list.some((finding) => finding.id === activeFindingId.value)) {
+    activeFindingId.value = list[0]?.id ?? null
+  }
 })
 </script>
 
 <template>
-  <div class="review-canvas" data-testid="review-canvas">
+  <div class="review-canvas final-canvas" data-testid="review-canvas">
     <section class="document-pane">
-      <header class="pane-head">
-        <div class="pane-head__title">
-          <span class="pane-index">02</span>
-          <div>
-            <h3>原文增强视图</h3>
-            <p>
-              {{ session.document?.blocks.length }} 个段落 · {{ flaggedBlockCount }} 段命中审核规则 ·
-              点击段落可联动定位右侧意见
-            </p>
-          </div>
+      <header class="doc-header">
+        <div class="doc-header__file">
+          <strong>{{ session.document?.name }}</strong>
         </div>
-        <div class="pane-head__tools">
-          <el-checkbox v-model="onlyFlagged">仅看命中段落</el-checkbox>
-          <el-button text size="small" :icon="View" @click="resetDocScroll">回到顶部</el-button>
-        </div>
+        <el-checkbox v-model="onlyFlagged">仅查看命中段落</el-checkbox>
       </header>
-
       <div ref="docScroller" class="document-scroll">
         <div class="paper-shadow">
           <article class="document-paper" aria-label="待审文书原文增强视图">
-            <div class="paper-topline">
-              <span>待审文书 · 原文增强</span>
-              <span>{{ session.document?.name }}</span>
+            <div class="paper-topline"><span>办公设备采购合同 · 原文</span><span>第 2 页 / 共 5 页</span></div>
+            <div v-for="view in visibleBlocks" :id="`paragraph-${view.block.id}`" :key="view.block.id" class="doc-block" :class="blockClasses(view)" :data-block-id="view.block.id" @click="handleBlockClick(view.block.id)">
+              <span v-if="view.findings.length" class="block-flag">{{ RISK_LABEL[topRisk(view.findings)] }} · {{ view.findings.length }} 条</span>
+              <div v-if="view.block.kind === 'table'" class="doc-table" v-html="view.html" />
+              <h2 v-else-if="view.block.kind === 'title'" class="doc-title" v-html="view.html" />
+              <h3 v-else-if="view.block.kind === 'heading'" class="doc-heading" v-html="view.html" />
+              <p v-else :class="view.block.kind === 'signature' ? 'doc-signature' : 'doc-para'" v-html="view.html" />
             </div>
-
-            <div
-              v-for="view in visibleBlocks"
-              :id="`paragraph-${view.block.id}`"
-              :key="view.block.id"
-              class="doc-block"
-              :class="blockClasses(view)"
-              :data-block-id="view.block.id"
-              @click="handleBlockClick(view.block.id)"
-            >
-              <span v-if="view.findings.length" class="block-flag">
-                {{ RISK_LABEL[topRisk(view.findings)] }} · {{ view.findings.length }} 条
-              </span>
-
-              <template v-if="view.block.kind === 'table'">
-                <div class="doc-table" v-html="view.html" />
-              </template>
-              <h2
-                v-else-if="view.block.kind === 'title'"
-                class="doc-title"
-                v-html="view.html"
-              />
-              <h3
-                v-else-if="view.block.kind === 'heading'"
-                class="doc-heading"
-                v-html="view.html"
-              />
-              <p
-                v-else
-                :class="view.block.kind === 'signature' ? 'doc-signature' : 'doc-para'"
-                v-html="view.html"
-              />
-            </div>
-
-            <div class="paper-bottom">
-              <span>中银法审 · AI 辅助审核不替代人工专业判断</span>
-              <span class="paper-page">— 1 —</span>
-            </div>
+            <div class="paper-bottom"><span>中银法审 · AI 辅助审核不替代人工专业判断</span><span class="paper-page">— 2 —</span></div>
           </article>
         </div>
       </div>
     </section>
 
     <aside class="findings-panel">
-      <header class="findings-head">
-        <div>
-          <div class="findings-eyebrow">
-            <span />
-            EXPERT REVIEW
-          </div>
-          <h3>审核意见</h3>
-          <p>AI 提供可追溯建议，由你逐项确认是否采纳。</p>
-        </div>
-        <div class="findings-progress" :class="{ 'is-complete': allDecided && session.findings.length > 0 }">
-          <strong class="tabular">{{ decidedCount }}<small>/{{ session.findings.length }}</small></strong>
-          <span>已复核</span>
-        </div>
+      <header class="review-head">
+        <h3>审核意见</h3>
+        <span class="review-progress tabular">已复核 {{ decidedCount }} / {{ session.findings.length }}</span>
       </header>
-
-      <div class="progress-line" aria-hidden="true">
-        <span :style="{ width: `${reviewPercent}%` }" />
-      </div>
-
-      <div class="findings-toolbar">
+      <div class="progress-line" aria-hidden="true"><span :style="{ width: `${reviewPercent}%` }" /></div>
+      <div class="risk-toolbar">
         <div class="risk-tabs" aria-label="风险等级筛选">
-          <button
-            v-for="tab in filterTabs"
-            :key="tab.value"
-            type="button"
-            class="risk-tab"
-            :class="{ 'is-active': riskFilter === tab.value }"
-            @click="riskFilter = tab.value"
-          >
-            {{ tab.label }}
-            <span>{{ riskCounts[tab.value] }}</span>
-          </button>
+          <button v-for="tab in filterTabs" :key="tab.value" type="button" class="risk-tab" :class="{ 'is-active': riskFilter === tab.value }" @click="riskFilter = tab.value">{{ tab.label }} {{ riskCounts[tab.value] }}</button>
         </div>
-        <el-button text type="primary" size="small" :icon="Plus" @click="openManualDialog">
-          人工意见
-        </el-button>
+        <button type="button" class="manual-link" @click="openManualDialog">＋ 人工意见</button>
       </div>
 
       <div v-if="!session.findings.length" class="findings-empty">
-        <span class="findings-empty__icon"><Document /></span>
         <strong>未触发内置风险提示</strong>
-        <p>
-          基于当前演示规则与知识库，没有发现需要提示的条款。你仍可添加人工审核意见，或直接生成审核总结。
-        </p>
+        <p>你仍可添加人工审核意见，或直接生成审核总结。</p>
       </div>
-      <div v-else-if="!filteredFindings.length" class="findings-empty findings-empty--compact">
+      <div v-else-if="!filteredFindings.length" class="findings-empty">
         <strong>该风险等级下暂无意见</strong>
-        <p>切换到“全部”即可查看本份文书的全部审核意见。</p>
+        <p>切换到“全部”查看全部审核意见。</p>
         <el-button text type="primary" size="small" @click="riskFilter = 'all'">查看全部</el-button>
       </div>
-
-      <div v-else class="findings-list">
-        <article
-          v-for="finding in filteredFindings"
-          :id="`finding-${finding.id}`"
-          :key="finding.id"
-          class="finding-card"
-          :class="[
-            `risk-${finding.riskLevel}`,
-            `is-${finding.decision}`,
-            { 'is-active': activeFindingId === finding.id },
-          ]"
-          tabindex="0"
-          @click="activateFinding(finding)"
-          @keydown.enter="activateFinding(finding)"
-        >
-          <div class="finding-card__top">
-            <span class="zy-risk" :class="`zy-risk--${finding.riskLevel}`">
-              {{ RISK_LABEL[finding.riskLevel] }}
-            </span>
-            <span class="finding-issue">{{ finding.issueType }}</span>
-            <span v-if="finding.ruleId === 'manual'" class="finding-manual">
-              <EditPen /> 人工
-            </span>
-            <span class="finding-decision" :class="`decision-${finding.decision}`">
-              {{ DECISION_LABEL[finding.decision] }}
-            </span>
+      <div v-else class="opinion-scroll">
+        <article v-if="currentFinding" :id="`finding-${currentFinding.id}`" class="opinion-current" :class="[`risk-${currentFinding.riskLevel}`, `is-${currentFinding.decision}`]">
+          <img v-if="currentFinding.decision === 'accepted'" class="decision-stamp decision-stamp--accepted" src="/brand/stamp-approved.png" alt="审核通过" aria-label="采纳印章" />
+          <img v-else-if="currentFinding.decision === 'rejected'" class="decision-stamp decision-stamp--rejected" src="/brand/stamp-rejected.png" alt="审核未通过" aria-label="驳回印章" />
+          <div class="opinion-top">
+            <span class="risk-text" :class="`risk-text--${currentFinding.riskLevel}`">{{ RISK_LABEL[currentFinding.riskLevel] }}</span>
+            <span class="opinion-issue">{{ currentFinding.issueType }}</span>
+            <span v-if="currentFinding.ruleId === 'manual'" class="manual-flag">人工</span>
           </div>
-
-          <h4>{{ finding.title }}</h4>
-          <p class="finding-analysis">{{ finding.analysis }}</p>
-
-          <div class="finding-suggestion">
-            <span>修改建议</span>
-            <p>{{ finding.suggestion }}</p>
+          <h4>{{ currentFinding.title }}</h4>
+          <section class="opinion-section"><div class="opinion-label">风险分析</div><p>{{ currentFinding.analysis }}</p></section>
+          <section class="opinion-section"><div class="opinion-label">修改建议</div><p>{{ currentFinding.suggestion }}</p></section>
+          <div class="opinion-references">
+            <span>原文 {{ currentFinding.evidence?.slice(0, 6) || '相关条款' }} · 法规依据 {{ evidenceLawsFor(currentFinding).length }} · 专家意见 {{ evidenceOpinionsFor(currentFinding).length }}</span>
+            <button type="button" class="evidence-link" @click="openEvidence(currentFinding)">查看依据 →</button>
           </div>
-
-          <div class="finding-citations">
-            <button
-              type="button"
-              class="citation-chip"
-              :disabled="!evidenceLaws.length"
-              @click.stop="openEvidence(finding)"
-            >
-              <Reading />
-              法规依据
-              <b>{{ evidenceLawsFor(finding).length }}</b>
-            </button>
-            <button
-              type="button"
-              class="citation-chip"
-              :disabled="!evidenceOpinionsFor(finding).length"
-              @click.stop="openEvidence(finding)"
-            >
-              <Collection />
-              专家意见
-              <b>{{ evidenceOpinionsFor(finding).length }}</b>
-            </button>
-            <button type="button" class="citation-chip citation-chip--view" @click.stop="openEvidence(finding)">
-              查看依据
-              <ArrowRight />
-            </button>
+          <el-input :model-value="currentFinding.humanNote" class="finding-note" type="textarea" :autosize="{ minRows: 1, maxRows: 3 }" placeholder="填写复核批注（选填）" @focus="activateFinding(currentFinding)" @update:model-value="handleNoteUpdate(currentFinding, $event)" />
+          <div class="opinion-actions">
+            <el-button class="reject-action" :type="currentFinding.decision === 'rejected' ? 'danger' : 'default'" :plain="currentFinding.decision !== 'rejected'" @click.stop="toggleFindingDecision(currentFinding.id, 'rejected')">驳回</el-button>
+            <el-button class="accept-action" type="primary" @click.stop="toggleFindingDecision(currentFinding.id, 'accepted')">采纳</el-button>
           </div>
-
-          <el-input
-            :model-value="finding.humanNote"
-            class="finding-note"
-            type="textarea"
-            :autosize="{ minRows: 1, maxRows: 3 }"
-            placeholder="补充人工复核批注（可选）"
-            @focus="activateFinding(finding)"
-            @update:model-value="handleNoteUpdate(finding, $event)"
-          />
-
-          <div class="finding-actions">
-            <el-button
-              size="small"
-              :type="finding.decision === 'accepted' ? 'success' : 'default'"
-              :plain="finding.decision !== 'accepted'"
-              :class="{ 'is-picked': finding.decision === 'accepted' }"
-              @click.stop="toggleFindingDecision(finding.id, 'accepted')"
-            >
-              <Check />
-              {{ finding.decision === 'accepted' ? '已采纳' : '采纳' }}
-            </el-button>
-            <el-button
-              size="small"
-              :type="finding.decision === 'rejected' ? 'danger' : 'default'"
-              :plain="finding.decision !== 'rejected'"
-              :class="{ 'is-picked': finding.decision === 'rejected' }"
-              @click.stop="toggleFindingDecision(finding.id, 'rejected')"
-            >
-              <Close />
-              {{ finding.decision === 'rejected' ? '不采纳' : '驳回' }}
-            </el-button>
-            <el-button
-              v-if="finding.decision !== 'pending'"
-              text
-              size="small"
-              @click.stop="setFindingDecision(finding.id, 'pending')"
-            >
-              撤销复核
-            </el-button>
-            <button
-              v-if="finding.ruleId === 'manual'"
-              type="button"
-              class="manual-remove"
-              @click.stop="handleRemoveManual(finding)"
-            >
-              移除
-            </button>
+          <div v-if="currentFinding.ruleId === 'manual'" class="opinion-subactions">
+            <button type="button" class="manual-remove" @click.stop="handleRemoveManual(currentFinding)">移除人工意见</button>
           </div>
         </article>
       </div>
 
       <footer class="findings-footer">
-        <div class="footer-progress">
-          <span v-if="pendingCount > 0" class="footer-progress__pending">
-            <i />
-            还需复核 <strong>{{ pendingCount }}</strong> 条意见
-          </span>
-          <span v-else class="footer-progress__done">
-            <Check />
-            {{
-              session.findings.length
-                ? `全部意见已复核 · 采纳 ${acceptedCount} 条`
-                : '本次未发现需提示的风险条款'
-            }}
-          </span>
-          <button
-            v-if="pendingCount > 0"
-            type="button"
-            class="accept-all-link"
-            @click="handleAcceptAll"
-          >
-            一键采纳待复核意见
-          </button>
+        <div class="footer-actions">
+          <el-button v-if="pendingCount > 0" class="secondary-accept" data-testid="accept-all" @click="handleAcceptAll">一键复核</el-button>
+          <el-button class="summary-btn" type="primary" :disabled="!allDecided" data-testid="generate-summary" @click="handleGenerateSummary">生成审核总结</el-button>
         </div>
-        <el-button
-          class="summary-btn"
-          type="primary"
-          size="large"
-          :disabled="!allDecided"
-          data-testid="generate-summary"
-          @click="handleGenerateSummary"
-        >
-          生成审核总结
-          <ArrowRight />
-        </el-button>
       </footer>
     </aside>
 
-    <el-drawer
-      v-model="evidenceOpen"
-      size="530px"
-      title="审核依据与原文证据"
-      append-to-body
-      class="evidence-drawer"
-    >
+    <el-drawer v-model="evidenceOpen" size="552px" :with-header="false" :show-close="false" :close-on-press-escape="false" :close-on-click-modal="true" append-to-body class="evidence-drawer">
       <template v-if="evidenceFinding">
-        <div class="detail-kicker">
-          <Link />
-          TRACEABLE INTELLIGENCE
-        </div>
-        <h3 class="evidence-title">{{ evidenceFinding.title }}</h3>
-        <div class="detail-meta">
-          <span class="zy-risk" :class="`zy-risk--${evidenceFinding.riskLevel}`">
-            {{ RISK_LABEL[evidenceFinding.riskLevel] }}
-          </span>
-          <span class="zy-chip">{{ evidenceFinding.issueType }}</span>
-          <span class="zy-chip">{{ DECISION_LABEL[evidenceFinding.decision] }}</span>
-        </div>
-
-        <section class="detail-section">
-          <div class="detail-section__label">原文证据</div>
-          <blockquote class="evidence-quote">{{ evidenceFinding.evidence }}</blockquote>
+        <h2 class="evidence-title">审核依据</h2>
+        <div class="evidence-meta"><span>意见 01 / 12</span><span class="risk-text" :class="`risk-text--${evidenceFinding.riskLevel}`">{{ RISK_LABEL[evidenceFinding.riskLevel] }}</span><span>{{ evidenceFinding.issueType }}</span></div>
+        <h3 class="evidence-opinion-title">{{ evidenceFinding.title }}</h3>
+        <section class="detail-section"><div class="detail-section__label">原文证据</div><blockquote class="evidence-quote">{{ evidenceFinding.evidence }}</blockquote></section>
+        <section class="detail-section"><div class="detail-section__label">风险分析</div><p class="detail-text">{{ evidenceFinding.analysis }}</p></section>
+        <section class="detail-section"><div class="detail-section__label">修改建议</div><p class="detail-text">{{ evidenceFinding.suggestion }}</p></section>
+        <section class="detail-section"><div class="detail-section__label">匹配的法律法规条文（{{ evidenceLaws.length }}）</div>
+          <div v-if="evidenceLaws.length" class="citation-stack"><article v-for="law in evidenceLaws" :key="law.id" class="law-citation"><div class="law-citation__head"><strong>《{{ law.title }}》{{ law.articleNo }}</strong><small>{{ law.category }} · 现行有效</small></div><p>“{{ law.content }}”</p></article></div>
+          <p v-else class="evidence-empty-note">该意见未关联法规条文。</p>
         </section>
-
-        <section class="detail-section">
-          <div class="detail-section__label">审查分析</div>
-          <p class="detail-text detail-text--soft">{{ evidenceFinding.analysis }}</p>
-        </section>
-
-        <section class="detail-section">
-          <div class="detail-section__label">修改建议</div>
-          <p class="detail-text">{{ evidenceFinding.suggestion }}</p>
-        </section>
-
-        <section class="detail-section">
-          <div class="detail-section__label">
-            <Reading />
-            匹配的法律法规条文
-            <span class="detail-count">{{ evidenceLaws.length }}</span>
-          </div>
-          <div v-if="evidenceLaws.length" class="citation-stack">
-            <article v-for="law in evidenceLaws" :key="law.id" class="law-citation">
-              <div class="law-citation__head">
-                <span class="law-seal">法</span>
-                <div>
-                  <strong>《{{ law.title }}》{{ law.articleNo }}</strong>
-                  <small>{{ law.category }} · {{ law.issuingAuthority }} · {{ law.effectiveDate }} 施行</small>
-                </div>
-              </div>
-              <p>{{ law.content }}</p>
-            </article>
-          </div>
-          <p v-else class="evidence-empty-note">该意见未关联法规条文，可结合以下专家意见判断。</p>
-        </section>
-
-        <section class="detail-section">
-          <div class="detail-section__label">
-            <Collection />
-            匹配的专家意见
-            <span class="detail-count">{{ evidenceOpinions.length }}</span>
-          </div>
-          <div v-if="evidenceOpinions.length" class="citation-stack">
-            <article v-for="opinion in evidenceOpinions" :key="opinion.id" class="expert-citation">
-              <span class="zy-chip zy-chip--brand">{{ opinion.issueType }}</span>
-              <strong>{{ opinion.title }}</strong>
-              <p>{{ opinion.summary }}</p>
-              <div class="expert-citation__suggest">建议：{{ opinion.suggestion }}</div>
-              <small>{{ opinion.basis }} · {{ opinion.source }}</small>
-            </article>
-          </div>
+        <section class="detail-section"><div class="detail-section__label">专家意见（{{ evidenceOpinions.length }}）</div>
+          <div v-if="evidenceOpinions.length" class="citation-stack"><article v-for="opinion in evidenceOpinions" :key="opinion.id" class="expert-citation"><strong>{{ opinion.title }}</strong><span>{{ opinion.docType }} · {{ opinion.issueType }}</span><p>{{ opinion.summary }}</p></article></div>
           <p v-else class="evidence-empty-note">该意见由人工补充，暂无关联的专家意见条目。</p>
         </section>
-
-        <div class="detail-disclaimer">
-          以上匹配结果为纯前端演示规则输出，仅用于展示可追溯的审核交互；法规条文请以官方发布的最新文本为准，专家经验不构成正式法律意见。
-        </div>
-
-        <div class="drawer-actions">
-          <el-button type="primary" @click="evidenceOpen = false">返回审核</el-button>
-        </div>
+        <div class="detail-disclaimer">审核辅助参考，不构成正式法律意见</div>
       </template>
     </el-drawer>
 
-    <el-dialog
-      v-model="manualOpen"
-      title="添加人工审核意见"
-      width="660px"
-      align-center
-      destroy-on-close
-      append-to-body
-    >
-      <el-form
-        ref="manualFormRef"
-        :model="manualForm"
-        :rules="manualRules"
-        label-position="top"
-        @submit.prevent
-      >
-        <el-form-item label="对应原文段落" prop="blockId">
-          <el-select v-model="manualForm.blockId" filterable placeholder="选择需要补充意见的段落" style="width: 100%">
-            <el-option
-              v-for="option in paragraphOptions"
-              :key="option.value"
-              :label="option.label"
-              :value="option.value"
-            />
-          </el-select>
-        </el-form-item>
+    <el-dialog v-model="manualOpen" title="添加人工审核意见" width="660px" align-center destroy-on-close append-to-body>
+      <el-form ref="manualFormRef" :model="manualForm" :rules="manualRules" label-position="top" @submit.prevent>
+        <el-form-item label="对应原文段落" prop="blockId"><el-select v-model="manualForm.blockId" filterable placeholder="选择需要补充意见的段落" style="width: 100%"><el-option v-for="option in paragraphOptions" :key="option.value" :label="option.label" :value="option.value" /></el-select></el-form-item>
         <div class="form-grid">
-          <el-form-item label="意见标题" prop="title">
-            <el-input v-model="manualForm.title" maxlength="42" show-word-limit placeholder="概括本条风险点" />
-          </el-form-item>
-          <el-form-item label="风险等级" prop="riskLevel">
-            <el-select v-model="manualForm.riskLevel" style="width: 100%">
-              <el-option v-for="level in RISK_ORDER" :key="level" :label="RISK_LABEL[level]" :value="level" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="问题类型" prop="issueType" class="span-2">
-            <el-input v-model="manualForm.issueType" maxlength="20" placeholder="例如：价款支付、交付验收、违约责任" />
-          </el-form-item>
-          <el-form-item label="风险分析" prop="analysis" class="span-2">
-            <el-input
-              v-model="manualForm.analysis"
-              type="textarea"
-              :rows="3"
-              placeholder="说明该条款可能带来的法律或商业风险"
-            />
-          </el-form-item>
-          <el-form-item label="修改建议" prop="suggestion" class="span-2">
-            <el-input
-              v-model="manualForm.suggestion"
-              type="textarea"
-              :rows="3"
-              placeholder="给出可执行的条款修改或谈判建议"
-            />
-          </el-form-item>
+          <el-form-item label="意见标题" prop="title"><el-input v-model="manualForm.title" maxlength="42" show-word-limit placeholder="概括本条风险点" /></el-form-item>
+          <el-form-item label="风险等级" prop="riskLevel"><el-select v-model="manualForm.riskLevel" style="width: 100%"><el-option v-for="level in RISK_ORDER" :key="level" :label="RISK_LABEL[level]" :value="level" /></el-select></el-form-item>
+          <el-form-item label="问题类型" prop="issueType" class="span-2"><el-input v-model="manualForm.issueType" maxlength="20" placeholder="例如：价款支付、交付验收、违约责任" /></el-form-item>
+          <el-form-item label="风险分析" prop="analysis" class="span-2"><el-input v-model="manualForm.analysis" type="textarea" :rows="3" placeholder="说明该条款可能带来的法律或商业风险" /></el-form-item>
+          <el-form-item label="修改建议" prop="suggestion" class="span-2"><el-input v-model="manualForm.suggestion" type="textarea" :rows="3" placeholder="给出可执行的条款修改或谈判建议" /></el-form-item>
         </div>
       </el-form>
-      <template #footer>
-        <div class="dialog-footer">
-          <el-button @click="manualOpen = false">取消</el-button>
-          <el-button type="primary" @click="submitManualFinding">
-            <Plus />
-            添加到审核意见
-          </el-button>
-        </div>
-      </template>
+      <template #footer><div class="dialog-footer"><el-button @click="manualOpen = false">取消</el-button><el-button type="primary" @click="submitManualFinding">添加到审核意见</el-button></div></template>
     </el-dialog>
   </div>
-</template>
-
-<style scoped>
+</template><style scoped>
 .review-canvas {
   display: grid;
   height: 100%;
@@ -1464,7 +1187,7 @@ onMounted(async () => {
 }
 
 .finding-note :deep(.el-textarea__inner:focus) {
-  background: #fff;
+  background: var(--surface);
   box-shadow:
     0 0 0 1px #bd7a81 inset,
     0 0 0 3px rgba(157, 23, 37, 0.055);
@@ -1842,4 +1565,106 @@ onMounted(async () => {
     display: none;
   }
 }
+</style>
+
+<style scoped>
+.final-canvas { grid-template-columns: minmax(0, 1fr) 422px; gap: 20px; }
+.final-canvas .document-pane, .final-canvas .findings-panel { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-card); }
+.doc-header { display: flex; min-height: 74px; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+.doc-header__file { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.doc-header__file strong { color: var(--ink-900); font-size: 16px; font-weight: 700; line-height: 1.4; }
+.doc-header__file small { color: var(--ink-500); font-size: 12px; }
+.doc-header .el-checkbox__label { color: var(--ink-700); font-size: 13px; }
+.final-canvas .document-scroll { background: var(--palette-card-subtle); }
+.final-canvas .paper-shadow { padding: 16px 32px 30px; }
+.final-canvas .document-paper { max-width: 678px; padding: 22px 32px 24px; border: 1px solid #e5e7e1; border-radius: 4px; background: var(--surface-warm); box-shadow: none; }
+.final-canvas .document-paper::before { display: none; }
+.final-canvas .paper-topline { padding-bottom: 10px; margin-bottom: 18px; border-color: #e9e7df; color: var(--ink-500); font-size: 12px; }
+.final-canvas .doc-para { color: #2a2d2b; font-family: var(--font-serif); font-size: 15px; line-height: 1.9; }
+.final-canvas .doc-heading { margin-top: 20px; color: var(--ink-900); font-family: var(--font-serif); font-size: 19px; line-height: 1.6; }
+.final-canvas .doc-title { margin: 8px 0 18px; color: var(--ink-900); font-family: var(--font-serif); font-size: 22px; letter-spacing: .04em; }
+.final-canvas .doc-block { padding-top: 3px; padding-bottom: 3px; margin-top: 2px; margin-bottom: 2px; }
+.final-canvas .doc-block.has-findings.risk-high { --block-risk: #b24824; --block-bg: #fbedeb; }
+.final-canvas .block-flag { top: 2px; height: 18px; border: 0; border-radius: 3px; box-shadow: none; background: transparent; color: #b24824; font-size: 11px; }
+.final-canvas .doc-block :deep(.finding-mark) { padding: 0 1px; border-radius: 2px; background: #fbedeb; color: #7d2d2d; text-decoration: none; }
+.final-canvas .paper-bottom { display: flex; justify-content: space-between; padding-top: 18px; margin-top: 24px; border-top: 1px solid #ece8e0; color: var(--ink-500); font-size: 12px; }
+.review-head { display: flex; flex: 0 0 auto; align-items: baseline; justify-content: space-between; padding: 16px 24px 10px; }
+.review-head h3 { margin: 0; color: var(--ink-900); font-size: 19px; font-weight: 700; }
+.review-progress { color: var(--brand-700); font-size: 13px; font-weight: 500; }
+.final-canvas .progress-line { height: 2px; margin: 0 24px 0; background: #f4f6f3; }
+.final-canvas .progress-line > span { display: block; height: 100%; background: var(--brand-700); transition: width .2s ease; }
+.risk-toolbar { display: flex; align-items: center; padding: 10px 24px 0; }
+.final-canvas .risk-tabs { display: flex; flex: 1; gap: 18px; }
+.risk-tab { padding: 4px 0 8px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--ink-700); cursor: pointer; font: inherit; font-size: 13px; white-space: nowrap; }
+.risk-tab.is-active { border-bottom-color: var(--brand-700); color: var(--brand-700); font-weight: 600; }
+.manual-link { border: 0; background: transparent; color: var(--brand-700); cursor: pointer; font: inherit; font-size: 13px; white-space: nowrap; }
+.opinion-scroll { min-height: 0; flex: 1; overflow-y: auto; }
+.opinion-current { padding: 16px 24px 0; }
+.opinion-top { display: flex; align-items: center; gap: 10px; }
+.risk-text { color: var(--risk-high); font-size: 12px; font-weight: 600; }
+.risk-text--medium { color: var(--risk-medium); }
+.risk-text--low { color: var(--risk-low); }
+.opinion-issue { color: var(--ink-700); font-size: 12px; }
+.opinion-status { margin-left: auto; color: var(--risk-medium); font-size: 12px; }
+.opinion-status.decision-accepted { color: var(--green-700); }
+.opinion-status.decision-rejected { color: var(--ink-500); }
+.opinion-current h4 { margin: 9px 0 10px; color: var(--ink-900); font-size: 18px; font-weight: 700; line-height: 1.5; }
+.opinion-current h4 + .opinion-section { padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.opinion-section { margin-top: 15px; }
+.opinion-label { margin-bottom: 5px; color: var(--ink-700); font-size: 12px; font-weight: 600; }
+.opinion-section p { margin: 0; color: var(--ink-800); font-size: 14px; line-height: 1.85; }
+.opinion-references { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 22px; color: var(--ink-500); font-size: 12px; }
+.opinion-references > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evidence-link { border: 0; background: transparent; color: var(--brand-700); cursor: pointer; font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.finding-note { margin-top: 22px; }
+.finding-note :deep(.el-textarea__inner) { min-height: 40px !important; padding: 10px 14px; border-radius: 6px; background: var(--surface-soft); box-shadow: inset 0 0 0 1px var(--line) !important; color: var(--ink-800); font-size: 13px; line-height: 1.6; }
+.opinion-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 22px; }
+.opinion-actions .el-button { width: 100%; min-height: 40px; margin-left: 0; border-radius: 6px; }
+.opinion-actions .accept-action { border-color: var(--brand-700); background: var(--brand-700); }
+.opinion-subactions { display: flex; justify-content: space-between; margin-top: 8px; color: var(--ink-500); font-size: 12px; }
+.opinion-subactions button { padding: 0; border: 0; background: none; color: var(--ink-500); cursor: pointer; font: inherit; }
+.final-canvas .findings-footer { flex: 0 0 auto; padding: 0 24px 24px; border-top: 1px solid var(--line); background: var(--surface); }
+.footer-progress { display: flex; align-items: center; justify-content: space-between; padding: 12px 0 10px; color: var(--ink-500); font-size: 12px; }
+.footer-progress strong { color: var(--ink-900); font-weight: 600; }
+.accept-all-link { border: 0; background: transparent; color: var(--brand-700); cursor: pointer; font: inherit; font-size: 12px; }
+.summary-btn { width: 100%; height: 40px; }
+.summary-btn.is-disabled { background: #e8f1f6 !important; border-color: #e8f1f6 !important; color: #66706c !important; }
+.findings-empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; color: var(--ink-500); text-align: center; font-size: 13px; }
+.findings-empty strong { color: var(--ink-800); font-size: 15px; }
+.evidence-drawer { background: var(--surface); }
+.evidence-title { margin: 24px 32px 0; color: var(--ink-900); font-size: 22px; font-weight: 700; }
+.evidence-meta { display: flex; align-items: center; gap: 12px; margin: 12px 32px 0; color: var(--ink-500); font-size: 12px; }
+.evidence-opinion-title { margin: 6px 32px 0; color: var(--ink-900); font-size: 14px; font-weight: 600; line-height: 1.6; }
+.detail-section { margin: 22px 32px 0; }
+.detail-section__label { margin-bottom: 8px; color: var(--ink-900); font-size: 13px; font-weight: 700; }
+.evidence-quote { margin: 0; padding: 14px 18px; border-left: 3px solid var(--brand-700); border-radius: 4px; background: var(--brand-50); color: var(--brand-900); font-family: var(--font-serif); font-size: 14px; line-height: 1.8; }
+.detail-text { margin: 0; color: var(--ink-800); font-size: 14px; line-height: 1.8; }
+.citation-stack { display: flex; flex-direction: column; gap: 8px; }
+.law-citation, .expert-citation { padding: 12px 14px; border-radius: 6px; background: var(--surface-soft); }
+.law-citation__head { display: flex; justify-content: space-between; gap: 12px; }
+.law-citation__head strong, .expert-citation strong { color: var(--ink-900); font-size: 13px; font-weight: 700; }
+.law-citation__head small, .expert-citation span { color: var(--green-700); font-size: 12px; }
+.law-citation p, .expert-citation p { margin: 8px 0 0; color: var(--ink-700); font-size: 13px; line-height: 1.8; }
+.detail-disclaimer { position: absolute; bottom: 28px; left: 32px; color: var(--ink-500); font-size: 12px; }
+.evidence-empty-note { margin: 0; color: var(--ink-500); font-size: 13px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.form-grid .span-2 { grid-column: 1 / -1; }
+.dialog-footer { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 1180px) { .final-canvas { grid-template-columns: minmax(0, 1fr) 390px; gap: 14px; } .opinion-current, .review-head, .risk-toolbar { padding-right: 18px; padding-left: 18px; } .findings-footer { padding-right: 18px; padding-left: 18px; } }
+
+
+/* single opinion final pass */
+.final-canvas .doc-header { min-height: 54px; padding: 10px 24px; }
+.final-canvas .opinion-current { position: relative; padding-bottom: 18px; }
+.final-canvas .opinion-scroll { overflow: visible; flex: none; }
+.final-canvas .findings-panel { overflow: visible; }
+.final-canvas .opinion-current h4 { padding-right: 112px; }
+.decision-stamp { position: absolute; z-index: 2; height: auto; opacity: .58; pointer-events: none; user-select: none; mix-blend-mode: multiply; }
+.decision-stamp--accepted { top: 62px; right: 16px; width: 144px; transform: rotate(-6deg); }
+.decision-stamp--rejected { top: 70px; right: 8px; width: 154px; transform: rotate(-4deg); }
+.final-canvas .findings-footer { padding: 12px 24px 20px; }
+.footer-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.footer-actions .el-button { margin-left: 0; }
+.footer-actions .secondary-accept { width: auto; min-height: 36px; padding: 7px 16px; border-color: var(--line-strong); color: var(--ink-700); background: var(--surface); font-size: 13px; }
+.footer-actions .summary-btn { width: auto; min-width: 160px; height: 40px; padding: 8px 24px; flex: 1; }
 </style>

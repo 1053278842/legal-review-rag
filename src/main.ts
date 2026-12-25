@@ -4,6 +4,7 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import 'element-plus/dist/index.css'
 import './styles/main.css'
 import './styles/pages.css'
+import './styles/final.css'
 import App from './App.vue'
 import router from './router'
 

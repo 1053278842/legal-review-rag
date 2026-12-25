@@ -135,7 +135,6 @@ function segmentClass(segment: TextSegment): string {
           <strong class="tabular">−{{ summary.removed }}</strong>
           <span>处缺失</span>
         </div>
-        <span class="diff-aligned">已逐段对齐 {{ summary.total }} 个段落</span>
       </div>
       <div class="diff-toolbar__tools">
         <el-checkbox v-model="onlyChanges">仅显示差异</el-checkbox>
@@ -144,6 +143,7 @@ function segmentClass(segment: TextSegment): string {
           <el-radio-button value="split">双栏</el-radio-button>
           <el-radio-button value="unified">统一</el-radio-button>
         </el-radio-group>
+        <slot name="toolbar-actions" />
       </div>
     </div>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowRight,
@@ -28,6 +28,15 @@ import { summarizeDiff } from '../utils/diff'
 import { formatFileSize } from '../utils/format'
 import { SESSION_STEPS } from '../utils/labels'
 
+
+watch(
+  () => session.step,
+  async () => {
+    await nextTick()
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.app-content')?.scrollTo({ top: 0 }))
+  },
+)
+
 const diffSummary = computed(() => summarizeDiff(session.diffRows))
 const isProcessing = computed(() =>
   ['matching', 'reviewing', 'summarizing'].includes(session.phase),
@@ -42,6 +51,10 @@ const templateLabel = computed(() =>
     ? `${session.templateMatch.template.name} ${session.templateMatch.template.version}`
     : '',
 )
+const currentTitle = computed(() => {
+  if (!session.document || !session.templateMatch) return '合同智能审查'
+  return SESSION_STEPS[session.step]?.title ?? 'AI 审核'
+})
 
 async function handleSample(): Promise<void> {
   if (isProcessing.value) return
@@ -84,11 +97,11 @@ async function confirmRestart(): Promise<void> {
   if (isProcessing.value || !session.document) return
   try {
     await ElMessageBox.confirm(
-      '更换文书将清空本次模板比对、审核复核及已生成的审核意见书，确认继续吗？',
-      '更换待审文书',
+      '重置将清空本次模板比对、审核复核及已生成的审核意见书，确认继续吗？',
+      '重置本次审查',
       {
         type: 'warning',
-        confirmButtonText: '清空并重新上传',
+        confirmButtonText: '清空并重置',
         cancelButtonText: '继续查看当前文书',
       },
     )
@@ -135,873 +148,115 @@ function goToStep(target: number): void {
 </script>
 
 <template>
-  <div class="review-page">
+  <div class="review-page" :class="{ 'is-upload': !session.document || !session.templateMatch, 'is-diff': session.document && session.templateMatch && session.step === 0, 'is-review': session.document && session.templateMatch && session.step === 1 }">
     <header class="review-heading">
-      <div class="review-heading__copy">
-        <div class="review-eyebrow">
-          <span />
-          SMART LEGAL REVIEW · 法规智能审查
-        </div>
-        <h1>合同智能审查</h1>
-        <p>上传一份文书，自动匹配标准模板，逐段检索法规与专家意见，由人工复核后生成正式审核意见书。</p>
-      </div>
-      <div class="review-heading__meta">
-        <span class="engine-pill">
-          <i />
-          本地规则化 RAG · 演示运行
-        </span>
-        <span class="local-pill">
-          <Lock />
-          数据不出浏览器
-        </span>
-      </div>
+      <h1>{{ currentTitle }}</h1>
     </header>
 
-    <section class="workflow-card" aria-label="审查流程">
-      <div class="workflow-label">
-        <span>REVIEW WORKFLOW</span>
-        <strong>审查流程</strong>
-        <small>点击已完成步骤可回看</small>
-      </div>
-      <el-steps
-        class="workflow-steps"
-        :active="session.step"
-        finish-status="success"
-        align-center
-      >
-        <el-step
-          v-for="(item, index) in SESSION_STEPS"
-          :key="item.title"
-          :title="item.title"
-          :description="item.description"
+    <nav class="flow-steps" aria-label="审查流程">
+      <template v-for="(item, index) in SESSION_STEPS" :key="item.title">
+        <button
+          type="button"
+          class="flow-step"
+          :class="{ 'is-done': index < session.step, 'is-current': index === session.step, 'is-future': index > session.step }"
           @click="goToStep(index)"
-        />
-      </el-steps>
-    </section>
+        >
+          <span class="flow-step__circle"><template v-if="index < session.step">✓</template><span v-else class="flow-step__number">{{ index + 1 }}</span></span>
+          <span class="flow-step__label">{{ item.title }}</span>
+        </button>
+        <span v-if="index < SESSION_STEPS.length - 1" class="flow-step__sep" aria-hidden="true">›</span>
+      </template>
+    </nav>
 
     <section class="review-stage" aria-live="polite">
       <Transition name="stage-swap" mode="out-in">
-        <RagProcessing
-          v-if="session.phase === 'matching'"
-          key="processing-matching"
-          phase="matching"
-          :active-index="session.processIndex"
-          :document-name="session.document?.name"
-        />
+        <RagProcessing v-if="session.phase === 'matching'" key="matching" phase="matching" :active-index="session.processIndex" :document-name="session.document?.name" />
+        <RagProcessing v-else-if="session.phase === 'reviewing'" key="reviewing" phase="reviewing" :active-index="session.processIndex" :document-name="session.document?.name" />
+        <RagProcessing v-else-if="session.phase === 'summarizing'" key="summarizing" phase="summarizing" :active-index="session.processIndex" :document-name="session.document?.name" />
 
-        <RagProcessing
-          v-else-if="session.phase === 'reviewing'"
-          key="processing-reviewing"
-          phase="reviewing"
-          :active-index="session.processIndex"
-          :document-name="session.document?.name"
-        />
+        <UploadPanel v-else-if="!session.document || !session.templateMatch" key="upload" @file="handleFile" @sample="handleSample" />
 
-        <RagProcessing
-          v-else-if="session.phase === 'summarizing'"
-          key="processing-summarizing"
-          phase="summarizing"
-          :active-index="session.processIndex"
-          :document-name="session.document?.name"
-        />
-
-        <UploadPanel
-          v-else-if="!session.document || !session.templateMatch"
-          key="upload"
-          @file="handleFile"
-          @sample="handleSample"
-        />
-
-        <div
-          v-else-if="session.step === 0"
-          key="diff-stage"
-          class="diff-stage"
-        >
-          <section class="match-banner" data-testid="match-banner">
-            <div class="match-banner__icon">
-              <Stamp />
-            </div>
-            <div class="match-banner__main">
-              <div class="match-banner__eyebrow">
-                <span>RAG TEMPLATE MATCH</span>
-                <em><CircleCheck /> 模板比对完成</em>
+        <div v-else-if="session.step === 0" key="diff-stage" class="diff-stage">
+          <section class="match-summary" data-testid="match-banner">
+            <div class="match-summary__main">
+              <div class="match-summary__title">
+                <h2>{{ session.templateMatch.template.name }} <span>{{ session.templateMatch.template.version }}</span></h2>
               </div>
-              <div class="match-banner__title">
-                <h2>{{ session.templateMatch.template.name }}</h2>
-                <span class="zy-chip zy-chip--brand">{{ session.templateMatch.template.docType }}</span>
-                <span class="zy-chip">{{ session.templateMatch.template.version }}</span>
-                <span class="zy-chip zy-chip--gold">{{ session.templateMatch.template.owner }}</span>
-              </div>
-              <div class="match-banner__signals">
-                <span class="signal-label">召回信号</span>
-                <span
-                  v-for="signal in session.templateMatch.signals"
-                  :key="signal"
-                  class="signal-tag"
-                >
-                  {{ signal }}
-                </span>
-                <span class="signal-note">基于标题语义、类型关键词及文书结构综合判定</span>
-              </div>
+              <p>{{ session.templateMatch.template.docType }} · 匹配信号：{{ session.templateMatch.signals.join(' / ') }} · 条款结构 {{ session.document.blocks.length }} 段</p>
             </div>
-
-            <div class="match-banner__score">
-              <div
-                class="score-ring"
-                :style="{
-                  background: `conic-gradient(var(--brand-600) 0 ${session.templateMatch.confidence}%, #efdfd8 ${session.templateMatch.confidence}% 100%)`,
-                }"
-              >
-                <span>
-                  <strong class="tabular">{{ session.templateMatch.confidence }}</strong>
-                  <small>%</small>
-                </span>
-              </div>
-              <small>模板匹配度</small>
+            <div class="match-summary__doc">
+              <small>待审文书</small><strong :title="session.document.name">{{ session.document.name }}</strong><span>{{ session.document.blocks.length }} 段 · {{ formatFileSize(session.document.size) }}</span>
             </div>
-
-            <div class="match-banner__doc">
-              <span>待审文书</span>
-              <strong :title="session.document.name">{{ session.document.name }}</strong>
-              <small>
-                {{ session.document.blocks.length }} 个段落 ·
-                {{ formatFileSize(session.document.size) }}
-              </small>
-            </div>
+            <div class="match-summary__score"><small>匹配度</small><strong class="tabular">{{ session.templateMatch.confidence }}%</strong></div>
           </section>
 
           <div class="diff-stage__viewer">
-            <DiffViewer
-              :rows="session.diffRows"
-              :template-label="templateLabel"
-              :document-name="session.document.name"
-            />
+            <DiffViewer :rows="session.diffRows" :template-label="templateLabel" :document-name="session.document.name">
+              <template #toolbar-actions>
+                <span class="diff-toolbar__actions">
+                  <el-button :icon="RefreshLeft" data-testid="reset-review" @click="confirmRestart">重置</el-button>
+                  <el-button type="primary" data-testid="start-review" @click="beginReview">开始 AI 审核 <ArrowRight /></el-button>
+                </span>
+              </template>
+            </DiffViewer>
           </div>
-
-          <footer class="stage-actionbar">
-            <div class="actionbar-info">
-              <span class="actionbar-ready"><CircleCheck /></span>
-              <div>
-                <strong>已完成条款级对齐</strong>
-                <p>
-                  识别出 {{ diffSummary.modified }} 处修改、{{ diffSummary.added }} 处新增、{{
-                    diffSummary.removed
-                  }}
-                  处缺失，下一步将按段落匹配法规与专家意见。
-                </p>
-              </div>
-            </div>
-            <div class="actionbar-buttons">
-              <el-button :icon="RefreshLeft" @click="confirmRestart">更换文书</el-button>
-              <el-button
-                type="primary"
-                size="large"
-                data-testid="start-review"
-                @click="beginReview"
-              >
-                开始 AI 审核
-                <ArrowRight />
-              </el-button>
-            </div>
-          </footer>
         </div>
 
-        <ReviewCanvas
-          v-else-if="session.step === 1"
-          key="review-canvas-stage"
-        />
-
-        <ReportPreview
-          v-else-if="session.step === 2 && session.report"
-          key="report-stage"
-        />
-
-        <div v-else key="fallback-stage" class="stage-fallback">
-          <Document />
-          <strong>当前步骤暂不可用</strong>
-          <p>请从第一步重新上传文书，或点击上方已完成步骤返回查看。</p>
-        </div>
+        <ReviewCanvas v-else-if="session.step === 1" key="review-canvas-stage" />
+        <ReportPreview v-else-if="session.step === 2 && session.report" key="report-stage" />
+        <div v-else key="fallback-stage" class="stage-fallback"><Document /><strong>当前步骤暂不可用</strong><p>请从第一步重新上传文书，或点击上方已完成步骤返回查看。</p></div>
       </Transition>
     </section>
   </div>
 </template>
 
 <style scoped>
-.review-page {
-  display: flex;
-  height: 100%;
-  min-height: 0;
-  flex-direction: column;
-  gap: 11px;
-}
-
-.review-heading {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 20px;
-}
-
-.review-heading__copy {
-  min-width: 0;
-}
-
-.review-eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 5px;
-  color: var(--brand-700);
-  font-size: 9px;
-  font-weight: 750;
-  letter-spacing: 0.14em;
-}
-
-.review-eyebrow > span {
-  width: 17px;
-  height: 2px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, var(--brand-700), var(--gold-500));
-}
-
-.review-heading h1 {
-  color: var(--ink-900);
-  font-size: 25px;
-  font-weight: 750;
-  line-height: 1.25;
-  letter-spacing: -0.02em;
-}
-
-.review-heading p {
-  margin-top: 4px;
-  color: var(--ink-500);
-  font-size: 11.5px;
-  line-height: 1.65;
-}
-
-.review-heading__meta {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-  padding-bottom: 2px;
-}
-
-.engine-pill,
-.local-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 27px;
-  padding: 0 10px;
-  border: 1px solid var(--line-soft);
-  border-radius: 999px;
-  color: var(--ink-500);
-  background: rgba(255, 253, 249, 0.75);
-  font-size: 10px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.engine-pill i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--green-500);
-  box-shadow: 0 0 0 3px rgba(76, 150, 123, 0.13);
-}
-
-.local-pill :deep(svg) {
-  width: 11px;
-  height: 11px;
-  color: var(--brand-600);
-}
-
-.workflow-card {
-  display: flex;
-  min-height: 68px;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 20px;
-  padding: 10px 22px 9px 19px;
-  border: 1px solid var(--line-soft);
-  border-radius: 15px;
-  background:
-    radial-gradient(circle at 99% 0, rgba(224, 174, 108, 0.14), transparent 24%),
-    var(--surface-warm);
-  box-shadow: var(--shadow-card);
-}
-
-.workflow-label {
-  display: flex;
-  width: 134px;
-  flex: 0 0 auto;
-  flex-direction: column;
-  gap: 1px;
-  padding-right: 18px;
-  border-right: 1px solid var(--line-soft);
-}
-
-.workflow-label span {
-  color: var(--brand-700);
-  font-size: 8px;
-  font-weight: 750;
-  letter-spacing: 0.14em;
-}
-
-.workflow-label strong {
-  color: var(--ink-800);
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.45;
-}
-
-.workflow-label small {
-  color: var(--ink-400);
-  font-size: 8.5px;
-  white-space: nowrap;
-}
-
-.workflow-steps {
-  min-width: 0;
-  flex: 1;
-}
-
-.workflow-steps :deep(.el-step) {
-  cursor: pointer;
-}
-
-.workflow-steps :deep(.el-step__head) {
-  color: var(--ink-300);
-}
-
-.workflow-steps :deep(.el-step__icon) {
-  width: 27px;
-  height: 27px;
-  border-width: 1.5px;
-  background: #fffdfa;
-  font-family: Georgia, 'Times New Roman', serif;
-  font-size: 12px;
-  font-weight: 700;
-  transition:
-    color 0.2s ease,
-    background 0.2s ease,
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-}
-
-.workflow-steps :deep(.el-step__head.is-process) {
-  color: #fff;
-  border-color: var(--brand-700);
-}
-
-.workflow-steps :deep(.el-step__head.is-process .el-step__icon) {
-  border-color: var(--brand-700);
-  color: #fff;
-  background: linear-gradient(145deg, #b62636, #861321);
-  box-shadow: 0 5px 12px rgba(136, 19, 31, 0.25);
-}
-
-.workflow-steps :deep(.el-step__head.is-success),
-.workflow-steps :deep(.el-step__head.is-finish) {
-  color: var(--brand-700);
-  border-color: var(--brand-700);
-}
-
-.workflow-steps :deep(.el-step__head.is-success .el-step__icon),
-.workflow-steps :deep(.el-step__head.is-finish .el-step__icon) {
-  border-color: #d49a9d;
-  color: var(--brand-700);
-  background: #fbefed;
-}
-
-.workflow-steps :deep(.el-step__head.is-wait .el-step__icon) {
-  color: var(--ink-400);
-  border-color: #dfd3cb;
-  background: #fffdfa;
-}
-
-.workflow-steps :deep(.el-step__head.is-success .el-step__line),
-.workflow-steps :deep(.el-step__head.is-finish .el-step__line) {
-  background: linear-gradient(90deg, #d7a0a4, #e9d4d0);
-}
-
-.workflow-steps :deep(.el-step__head.is-wait .el-step__line) {
-  background: #eee5de;
-}
-
-.workflow-steps :deep(.el-step__line) {
-  top: 13px;
-  height: 1px;
-}
-
-.workflow-steps :deep(.el-step__main) {
-  padding-top: 2px;
-}
-
-.workflow-steps :deep(.el-step__title) {
-  margin-bottom: 1px;
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 1.5;
-}
-
-.workflow-steps :deep(.el-step__title.is-process) {
-  color: var(--ink-900);
-  font-weight: 750;
-}
-
-.workflow-steps :deep(.el-step__title.is-success),
-.workflow-steps :deep(.el-step__title.is-finish) {
-  color: var(--brand-700);
-}
-
-.workflow-steps :deep(.el-step__title.is-wait) {
-  color: var(--ink-400);
-}
-
-.workflow-steps :deep(.el-step__description) {
-  padding: 0 8px;
-  font-size: 9px;
-  line-height: 1.5;
-}
-
-.workflow-steps :deep(.el-step__description.is-process) {
-  color: var(--ink-500);
-}
-
-.workflow-steps :deep(.el-step__description.is-success),
-.workflow-steps :deep(.el-step__description.is-finish) {
-  color: var(--ink-500);
-}
-
-.workflow-steps :deep(.el-step__description.is-wait) {
-  color: var(--ink-400);
-}
-
-.review-stage {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-}
-
-.review-stage > * {
-  width: 100%;
-  min-height: 0;
-  flex: 1;
-}
-
-.diff-stage {
-  display: flex;
-  height: 100%;
-  min-height: 0;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.match-banner {
-  display: flex;
-  min-height: 74px;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 13px;
-  padding: 11px 16px 11px 14px;
-  overflow: hidden;
-  border: 1px solid var(--line-soft);
-  border-radius: 15px;
-  background:
-    radial-gradient(circle at 97% 0, rgba(220, 169, 102, 0.17), transparent 24%),
-    linear-gradient(100deg, #fff9f3, #fffdfa 64%);
-  box-shadow: var(--shadow-card);
-}
-
-.match-banner__icon {
-  display: inline-flex;
-  width: 42px;
-  height: 42px;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid #edcfd1;
-  border-radius: 12px;
-  color: var(--brand-700);
-  background: linear-gradient(145deg, #fff8f4, #f9e5e4);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.8);
-}
-
-.match-banner__icon :deep(svg) {
-  width: 21px;
-  height: 21px;
-}
-
-.match-banner__main {
-  min-width: 0;
-  flex: 1;
-}
-
-.match-banner__eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 2px;
-  color: var(--brand-700);
-  font-size: 8px;
-  font-weight: 750;
-  letter-spacing: 0.14em;
-}
-
-.match-banner__eyebrow em {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--green-700);
-  font-style: normal;
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0;
-}
-
-.match-banner__eyebrow em :deep(svg) {
-  width: 11px;
-  height: 11px;
-}
-
-.match-banner__title {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
-}
-
-.match-banner__title h2 {
-  overflow: hidden;
-  max-width: 100%;
-  color: var(--ink-900);
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  line-height: 1.5;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.match-banner__signals {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 4px;
-  color: var(--ink-400);
-  font-size: 9.5px;
-}
-
-.signal-label {
-  color: var(--ink-500);
-  font-weight: 600;
-}
-
-.signal-tag {
-  padding: 2px 6px;
-  border: 1px solid #ebded5;
-  border-radius: 5px;
-  color: #7b655d;
-  background: rgba(255, 252, 247, 0.8);
-  font-size: 9px;
-  line-height: 1.35;
-}
-
-.signal-note {
-  padding-left: 4px;
-  color: var(--ink-400);
-  font-size: 9px;
-  white-space: nowrap;
-}
-
-.match-banner__score {
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 0 14px;
-  border-right: 1px solid var(--line-soft);
-  border-left: 1px solid var(--line-soft);
-}
-
-.score-ring {
-  display: flex;
-  width: 43px;
-  height: 43px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-}
-
-.score-ring > span {
-  display: flex;
-  width: 35px;
-  height: 35px;
-  align-items: baseline;
-  justify-content: center;
-  border-radius: 50%;
-  background: #fffdf9;
-  color: var(--brand-800);
-  line-height: 35px;
-}
-
-.score-ring strong {
-  font-family: Georgia, 'Times New Roman', serif;
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.score-ring small {
-  font-size: 8px;
-}
-
-.match-banner__score > small {
-  color: var(--ink-400);
-  font-size: 8.5px;
-  white-space: nowrap;
-}
-
-.match-banner__doc {
-  display: flex;
-  width: 162px;
-  flex: 0 0 auto;
-  flex-direction: column;
-  gap: 2px;
-  padding-left: 2px;
-}
-
-.match-banner__doc span {
-  color: var(--ink-400);
-  font-size: 8.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-}
-
-.match-banner__doc strong {
-  overflow: hidden;
-  color: var(--ink-700);
-  font-size: 10.5px;
-  font-weight: 650;
-  line-height: 1.45;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.match-banner__doc small {
-  color: var(--ink-400);
-  font-size: 9px;
-}
-
-.diff-stage__viewer {
-  min-height: 0;
-  flex: 1;
-}
-
-.stage-actionbar {
-  display: flex;
-  min-height: 54px;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 8px 10px 8px 16px;
-  border: 1px solid var(--line-soft);
-  border-radius: 14px;
-  background: var(--surface-warm);
-  box-shadow: var(--shadow-card);
-}
-
-.actionbar-info {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 9px;
-}
-
-.actionbar-ready {
-  display: inline-flex;
-  width: 27px;
-  height: 27px;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid #cde4d8;
-  border-radius: 8px;
-  color: var(--green-700);
-  background: var(--green-50);
-}
-
-.actionbar-ready :deep(svg) {
-  width: 14px;
-  height: 14px;
-}
-
-.actionbar-info strong {
-  display: block;
-  color: var(--ink-800);
-  font-size: 11.5px;
-  font-weight: 700;
-  line-height: 1.4;
-}
-
-.actionbar-info p {
-  overflow: hidden;
-  color: var(--ink-500);
-  font-size: 9.5px;
-  line-height: 1.45;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.actionbar-buttons {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-}
-
-.actionbar-buttons .el-button {
-  min-height: 36px;
-  padding: 8px 15px;
-}
-
-.actionbar-buttons .el-button--primary {
-  min-height: 39px;
-  padding: 9px 19px;
-}
-
-.actionbar-buttons .el-button--primary :deep(svg) {
-  width: 13px;
-  height: 13px;
-  margin-left: 6px;
-}
-
-.stage-fallback {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  border: 1px dashed var(--line);
-  border-radius: 16px;
-  color: var(--ink-500);
-  background: var(--surface-warm);
-}
-
-.stage-fallback :deep(svg) {
-  width: 32px;
-  height: 32px;
-  margin-bottom: 10px;
-  color: var(--brand-400, var(--brand-500));
-}
-
-.stage-fallback strong {
-  color: var(--ink-800);
-  font-size: 14px;
-}
-
-.stage-fallback p {
-  margin-top: 5px;
-  font-size: 11.5px;
-}
-
-.stage-swap-enter-active,
-.stage-swap-leave-active {
-  transition:
-    opacity 0.2s ease,
-    transform 0.2s ease;
-}
-
-.stage-swap-enter-from {
-  opacity: 0;
-  transform: translateY(7px);
-}
-
-.stage-swap-leave-to {
-  opacity: 0;
-  transform: translateY(-5px);
-}
-
-@media (max-width: 1220px) {
-  .review-heading p {
-    max-width: 720px;
-  }
-
-  .match-banner__doc {
-    display: none;
-  }
-
-  .signal-note {
-    display: none;
-  }
-}
-
-@media (max-width: 1080px) {
-  .review-heading__meta {
-    display: none;
-  }
-
-  .workflow-label {
-    display: none;
-  }
-
-  .workflow-card {
-    padding-right: 14px;
-    padding-left: 14px;
-  }
-}
-
-@media (max-width: 980px) {
-  .review-page {
-    height: auto;
-    min-height: 100%;
-  }
-
-  .review-stage {
-    flex: none;
-    min-height: 540px;
-  }
-
-  .app-content.is-review {
-    overflow-y: auto;
-    display: block;
-  }
-
-  .app-content.is-review > :deep(*) {
-    min-height: 100%;
-  }
-}
-
-@media (max-width: 740px) {
-  .review-heading p {
-    display: none;
-  }
-
-  .workflow-steps :deep(.el-step__description) {
-    display: none;
-  }
-
-  .match-banner__score {
-    display: none;
-  }
-
-  .match-banner__signals {
-    display: none;
-  }
-
-  .stage-actionbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .actionbar-buttons {
-    justify-content: flex-end;
-  }
-}
+.review-page { display: flex; height: 100%; min-height: 0; flex-direction: column; padding: 5px 24px 24px; background: var(--canvas); color: var(--ink-900); }
+.review-page.is-diff, .review-page.is-review { height: auto; min-height: calc(100vh - 96px); }
+.review-page.is-diff .review-stage, .review-page.is-review .review-stage { flex: none; min-height: auto; }
+.review-page.is-diff .diff-stage { min-height: calc(100vh - 312px); }
+.review-page.is-review .final-canvas { height: auto; align-items: start; }
+.review-heading { flex: 0 0 auto; }
+.review-heading h1 { margin: 3px 0 0; color: var(--ink-900); font-size: 26px; font-weight: 700; line-height: 1.25; letter-spacing: 0; }
+.flow-steps { display: grid; height: 48px; flex: 0 0 48px; align-items: center; grid-template-columns: 1fr auto 1fr auto 1fr; margin-top: 14px; padding: 0 50px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.flow-step { display: flex; align-items: center; gap: 10px; justify-self: center; padding: 0; border: 0; background: transparent; color: var(--ink-500); cursor: pointer; font: inherit; font-size: 14px; }
+.flow-step:first-of-type { justify-self: start; }
+.flow-step:last-of-type { justify-self: end; }
+.flow-step__circle { display: inline-grid; width: 24px; height: 24px; flex: 0 0 24px; place-items: center; border: 1px solid var(--risk-future); border-radius: 50%; background: var(--surface); color: var(--ink-500); font-size: 12px; line-height: 1; }
+.flow-step__number { display: block; line-height: 1; transform: translate(0.5px, -0.75px); font-variant-numeric: tabular-nums; }
+.flow-step__label { white-space: nowrap; }
+.flow-step.is-done .flow-step__circle { border-color: transparent; background: var(--brand-50); color: var(--brand-700); font-weight: 700; }
+.flow-step.is-done .flow-step__label { color: #47514d; font-weight: 500; }
+.flow-step.is-current .flow-step__circle { border-color: var(--brand-700); background: var(--brand-700); color: #fff; font-weight: 600; }
+.flow-step.is-current .flow-step__label { color: var(--brand-700); font-weight: 700; }
+.flow-step__sep { color: #7d8d86; font-size: 18px; line-height: 1; }
+.flow-step:focus-visible { border-radius: 5px; outline: 2px solid rgba(165,29,43,.45); outline-offset: 4px; }
+.review-stage { display: flex; min-height: 0; flex: 1; padding-top: 12px; }
+.review-stage > :deep(*) { min-height: 0; flex: 1; }
+.diff-stage { display: flex; min-height: 0; flex-direction: column; gap: 8px; }
+.match-summary { display: flex; min-height: 74px; align-items: center; gap: 24px; padding: 12px 24px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.match-summary__main { min-width: 0; flex: 1; }
+.match-summary__title h2 { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.45; }
+.match-summary__title h2 span { margin-left: 4px; color: var(--ink-700); font-size: 13px; font-weight: 600; }
+.match-summary__main p { margin-top: 4px; overflow: hidden; color: var(--ink-500); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.match-summary__doc { display: flex; max-width: 260px; flex-direction: column; align-items: flex-end; color: var(--ink-700); font-size: 12px; line-height: 1.55; }
+.match-summary__doc small { color: var(--ink-500); font-size: 11px; }
+.match-summary__doc strong { max-width: 100%; overflow: hidden; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.match-summary__score { display: flex; align-items: baseline; gap: 10px; padding-left: 20px; border-left: 1px solid var(--line-soft); }
+.match-summary__score small { color: var(--ink-500); font-size: 12px; }
+.match-summary__score strong { color: var(--brand-700); font-size: 30px; line-height: 1; letter-spacing: -.02em; }
+.diff-stage__viewer { min-height: 0; flex: 1; overflow: hidden; }
+.stage-actionbar { display: flex; min-height: 48px; flex: 0 0 48px; align-items: center; justify-content: space-between; padding: 0 8px 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.actionbar-info { display: flex; align-items: center; gap: 8px; color: var(--ink-700); font-size: 13px; }
+.actionbar-info svg { width: 16px; color: var(--green-700); }
+.actionbar-buttons { display: flex; gap: 8px; }
+.stage-fallback { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--ink-500); }
+.stage-fallback svg { width: 24px; }
+.stage-swap-enter-active, .stage-swap-leave-active { transition: opacity .12s ease; }
+.stage-swap-enter-from, .stage-swap-leave-to { opacity: 0; }
+@media (max-width: 1180px) { .flow-steps { padding: 0 28px; } .match-summary__doc { display: none; } }
+
+.diff-toolbar__actions { display: inline-flex; align-items: center; gap: 8px; margin-left: 4px; padding-left: 12px; border-left: 1px solid var(--line-soft); }
+.diff-toolbar__actions .el-button { min-height: 32px; padding: 5px 13px; }
+.diff-toolbar__actions .el-button + .el-button { margin-left: 0; }
 </style>

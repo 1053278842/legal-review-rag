@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
@@ -255,7 +255,7 @@ function returnToReview(): void {
             <span>审查声明</span>
           </h2>
           <p>
-            本审核意见书由“中银法审”纯前端演示系统，依据内置示例规则、示例专家意见及法律法规条文自动生成，仅供产品演示、合同审查教学与内部讨论参考，不构成正式法律意见，亦不替代执业律师或企业法务的专业判断。实际签署前，请结合交易背景、证据材料及最新有效的法律法规独立审查。
+            本审核意见书由中银法审审核系统，依据内置示例规则、示例专家意见及法律法规条文自动生成，仅供合同审查参考，不构成正式法律意见，亦不替代执业律师或企业法务的专业判断。实际签署前，请结合交易背景、证据材料及最新有效的法律法规独立审查。
           </p>
         </section>
 
@@ -264,86 +264,36 @@ function returnToReview(): void {
             <span>审核人：{{ report.reviewer }}</span>
             <span>出具日期：{{ formatLongDate(report.generatedAt) }}</span>
           </div>
-          <div class="demo-seal" aria-label="演示用审核专用章">
+          <div class="demo-seal" aria-label="审核专用章">
             <span>中银法审</span>
             <strong>审核专用章</strong>
-            <small>DEMO · 演示</small>
+            <small>中银法审</small>
           </div>
         </div>
 
         <footer class="report-footer">
           <span>中银法审 · 法律文书审核意见书</span>
-          <span>本文件由演示系统生成，不作为正式法律意见使用</span>
+          <span></span>
         </footer>
       </article>
     </div>
 
-    <aside class="report-actions">
-      <section class="generated-card">
-        <div class="generated-card__icon"><DocumentChecked /></div>
-        <div class="generated-card__eyebrow">REPORT READY</div>
-        <h2>审核意见书已生成</h2>
-        <p>
-          已将人工复核结论、法规依据与专家意见组装为标准 A4 法律文书，可直接导出或打印。
-        </p>
-
-        <div class="report-file">
-          <span class="report-file__icon"><Document /></span>
-          <div>
-            <strong>{{ truncate(report.documentName, 28) }}</strong>
-            <small>审核意见书 · A4 · DOCX</small>
-          </div>
-        </div>
-
-        <el-button
-          class="export-btn"
-          type="primary"
-          size="large"
-          :loading="exporting"
-          data-testid="export-docx"
-          @click="handleExport"
-        >
-          <Download v-if="!exporting" />
-          {{ exporting ? '正在生成 Word…' : '导出 Word 文档' }}
-        </el-button>
-        <el-button class="print-btn" size="large" :icon="Printer" data-testid="print-report" @click="handlePrint">
-          打印 / 另存为 PDF
-        </el-button>
-        <el-button text class="back-link" :icon="RefreshLeft" @click="returnToReview">
-          返回修改复核意见
-        </el-button>
-
-        <div class="generated-meta">
-          <div>
-            <span><DocumentChecked /> 报告编号</span>
-            <strong class="tabular">{{ report.reportNo }}</strong>
-          </div>
-          <div>
-            <span><Clock /> 生成时间</span>
-            <strong>{{ formatDate(report.generatedAt) }}</strong>
-          </div>
-          <div>
-            <span><Lock /> 生成方式</span>
-            <strong>浏览器本地组装</strong>
-          </div>
-        </div>
-      </section>
-
-      <section class="report-tip">
-        <div class="report-tip__title">
-          <span>文件说明</span>
-          <small>FORMAT NOTE</small>
-        </div>
-        <ul>
-          <li>导出的 DOCX 采用标准 Office Open XML 格式，可在 Word / WPS 中打开。</li>
-          <li>打印样式已自动隐藏系统导航，仅保留 A4 审核意见书。</li>
-          <li>审核意见书内容为生成时的快照；修改复核意见后需重新生成。</li>
-        </ul>
-      </section>
-
-      <section class="report-legal-note">
-        <span>免责声明</span>
-        <p>本报告为纯前端演示产物，不构成正式法律意见。签署前请由专业人员结合原始材料复核。</p>
+    <aside class="report-side">
+      <section class="report-actions-card">
+        <h2>审核意见书</h2>
+        <p class="report-status">报告已生成</p>
+        <el-button class="export-btn" type="primary" :loading="exporting" data-testid="export-docx" @click="handleExport">{{ exporting ? '正在生成 Word…' : '导出 Word 文档' }}</el-button>
+        <el-button class="print-btn" :icon="Printer" data-testid="print-report" @click="handlePrint">打印 / 另存为 PDF</el-button>
+        <button type="button" class="inline-return" @click="returnToReview">↺ 返回修改复核意见</button>
+        <div class="report-info-title">报告信息</div>
+        <dl class="report-info-list">
+          <div><dt>报告编号</dt><dd class="tabular">{{ report.reportNo }}</dd></div>
+          <div><dt>生成时间</dt><dd class="tabular">{{ formatDate(report.generatedAt) }}</dd></div>
+          <div><dt>审核人</dt><dd>{{ report.reviewer }}</dd></div>
+          <div><dt>审核部门</dt><dd>合规与法律事务部</dd></div>
+          <div><dt>合同类型</dt><dd>{{ report.documentType }}</dd></div>
+          <div><dt>审核范围</dt><dd>{{ report.totalFindings }} 条意见 · 采纳 {{ report.acceptedCount }} 条</dd></div>
+        </dl>
       </section>
     </aside>
   </div>
@@ -1315,4 +1265,44 @@ function returnToReview(): void {
     font-size: 9px;
   }
 }
+</style>
+
+<style scoped>
+.report-layout { grid-template-columns: minmax(0, 1fr) 314px; gap: 20px; }
+.report-scroll { padding: 16px 24px 28px; border: 1px solid var(--line); border-radius: 8px; background: var(--palette-card-subtle); box-shadow: none; }
+.report-paper { max-width: 760px; padding: 28px 42px 24px; border: 1px solid #e4e6e0; border-color: #e4e6e0; background: var(--surface-warm); box-shadow: none; }
+.report-paper::before { display: none; }
+.report-masthead { padding-bottom: 10px; border-color: #e5e7e1; }
+.report-logo > div { flex-direction: row; align-items: center; gap: 8px; }
+.report-logo strong { color: var(--brand-700); font-size: 13px; font-weight: 700; letter-spacing: .04em; }
+.report-logo span, .report-overline, .report-justify-note, .demo-seal { display: none; }
+.report-title { padding-top: 18px; }
+.report-title h1 { color: var(--ink-900); font-family: var(--font-serif); font-size: 27px; font-weight: 700; letter-spacing: .08em; }
+.report-title p { color: var(--ink-500); font-size: 13px; }
+.report-info-table { border-color: #e4e6e0; background: var(--surface-warm); }
+.report-info-table th { color: var(--ink-500); background: #f8f9f7; font-size: 12px; font-weight: 500; }
+.report-info-table td { color: var(--ink-900); font-size: 13px; }
+.report-conclusion { border-color: var(--line); background: var(--surface); }
+.report-conclusion .conclusion-label, .report-conclusion .conclusion-head strong { color: var(--brand-700); }
+.report-conclusion .conclusion-level { color: var(--risk-high); }
+.report-section__title { font-size: 16px; }
+.report-finding { border-color: var(--line); background: var(--surface-warm); }
+.report-finding__title h3 { font-size: 15px; }
+.report-quote { border-left-color: #d8d3c8; background: #faf8f3; font-family: var(--font-serif); }
+.report-side { display: flex; min-width: 0; }
+.report-actions-card { display: flex; width: 100%; flex-direction: column; padding: 24px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.report-actions-card h2 { margin: 0; color: var(--ink-900); font-size: 20px; font-weight: 700; line-height: 1.4; }
+.report-status { margin: 4px 0 18px; color: var(--green-700); font-size: 13px; }
+.report-actions-card .el-button { width: 100%; margin-left: 0; }
+.report-actions-card .export-btn { margin-bottom: 12px; }
+.report-actions-card .print-btn { margin-bottom: 0; }
+.inline-return { display: block; width: 100%; margin-top: 14px; padding: 0; border: 0; background: transparent; color: var(--ink-500); cursor: pointer; font: inherit; font-size: 12px; line-height: 1.5; text-align: center; }
+.inline-return:hover { color: var(--brand-700); }
+.report-info-title { margin: 24px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--ink-900); font-size: 14px; font-weight: 700; }
+.report-info-list { display: flex; flex-direction: column; gap: 12px; margin: 0; }
+.report-info-list > div { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
+.report-info-list dt { color: var(--ink-500); }
+.report-info-list dd { margin: 0; color: var(--ink-900); text-align: right; }
+@media (max-width: 1180px) { .report-layout { grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; } .report-side { display: flex; min-width: 0; } }
+@media print { .report-layout { display: block !important; } .report-side { display: none !important; } .report-scroll { padding: 0 !important; border: 0 !important; background: var(--surface) !important; overflow: visible !important; } .report-paper { max-width: none !important; border: 0 !important; } }
 </style>

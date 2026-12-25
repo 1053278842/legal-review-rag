@@ -204,6 +204,7 @@ function openDetail(article: LegalArticle): void {
         </el-button>
       </template>
     </PageHeader>
+    <p class="summary-line">{{ knowledge.laws.length }} 条 · 现行有效 {{ effectiveCount }} · 覆盖 {{ coverageCount }}/{{ knowledge.types.length }} 类 · 最近更新 {{ latestUpdate }}</p>
 
     <div class="stats-grid">
       <article class="stat-card stat-card--brand">
@@ -246,10 +247,10 @@ function openDetail(article: LegalArticle): void {
       </article>
     </div>
 
-    <section class="notice-strip">
+    <section class="notice-strip legacy-notice">
       <Reading />
       <span>
-        <strong>演示说明：</strong>内置条文为示例知识库，法规原文请以官方发布的最新文本为准。新增或修改的条文将保存在本机浏览器，刷新后仍保留。
+        <strong>说明：</strong>内置条文为示例知识库，法规原文请以官方发布的最新文本为准。新增或修改的条文将保存在本机浏览器，刷新后仍保留。
       </span>
     </section>
 
@@ -400,7 +401,7 @@ function openDetail(article: LegalArticle): void {
         </section>
 
         <div class="detail-disclaimer">
-          内置法规原文仅用于演示检索与标注效果。正式使用时请核对官方发布文本，并及时更新修订、废止状态。
+          内置法规原文用于检索与标注参考。正式使用时请核对官方发布文本，并及时更新修订、废止状态。
         </div>
 
         <div class="drawer-actions">
